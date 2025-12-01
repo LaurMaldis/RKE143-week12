@@ -69,25 +69,50 @@ router.delete('/', async (req, res) => {
 
 
 router.post('/addingredientinrecipe', async (req, res) => {
-    const {recipename, ingredientname} = req.body;
+    const { recipename, ingredientname } = req.body;
 
-    const data = await db.query('SELECT a.recipeName, b.ingredientName FROM recipe a INNER JOIN IngredientInRecipe c ON a.id = c.recipeId INNER JOIN ingredient b ON b.id = c.ingredientId WHERE a.recipeName = $1 AND b.ingredientName = $2;', [recipename, ingredientname]);
+    try {
+        // Kontrollib kas recipe ja incgredient suhe on olemas
+        const exists = await db.query(`SELECT 1 FROM recipe a JOIN ingredientinrecipe c ON a.id = c.recipeid JOIN ingredient b ON b.id = c.ingredientid WHERE a.recipename = $1 AND b.ingredientname = $2;`, [recipename, ingredientname]);
 
-    if(data.rows.length !== 0) {
-        res.json({message: "record already exists"});
-    } else {
-
-        try {
-            const result = await db.query("INSERT INTO ingredientinrecipe (recipeid, ingredientid) SELECT a.id, b.id FROM recipe a JOIN ingredient b ON a.recipeName = $1 AND b.ingredientname = $2;", [recipename, ingredientname]);
-            console.log(result.rowCount);
-            res.status(200).json({message: `${result.rowCount} row was added.`});
+        if (exists.rows.length > 0) {
+            return res.json({ message: "record already exists" });
         }
-        catch(error) {
-            console.log(error);
+
+        // 2. Veendub et ingredient on olemas, kui ei, siis lisab
+        let ingredientResult = await db.query(`SELECT id FROM ingredient WHERE ingredientname = $1;`, [ingredientname]);
+
+        let ingredientId;
+
+        if (ingredientResult.rows.length === 0) {
+            // Koostis osa ei ole, siis lisab selle
+            const insertIngredient = await db.query(`INSERT INTO ingredient (ingredientname) VALUES ($1) RETURNING id;`, [ingredientname]);
+
+            ingredientId = insertIngredient.rows[0].id;
+        } else {
+            ingredientId = ingredientResult.rows[0].id;
         }
-        
+
+        // 3. teeb recipe ID
+        const recipeResult = await db.query(`SELECT id FROM recipe WHERE recipename = $1;`, [recipename]);
+
+        if (recipeResult.rows.length === 0) {
+            return res.status(400).json({ message: "Recipe does not exist" });
+        }
+
+        const recipeId = recipeResult.rows[0].id;
+
+        // 4. lisab ingredientinrecipesse
+        const result = await db.query(`INSERT INTO ingredientinrecipe (recipeid, ingredientid) VALUES ($1, $2)`, [recipeId, ingredientId]);
+
+        return res.status(200).json({
+            message: `${result.rowCount} row was added.`,
+        });
+
+    } catch (error) {
+        console.error(error);
+        res.status(500).json({ message: "Server Error" });
     }
-    
 });
 
 
